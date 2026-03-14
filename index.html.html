@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Plano Cartesiano Interactivo</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=Syne:wght@400;700;800&display=swap');
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0a0a0f;
+    --panel: #12121a;
+    --border: #1e1e2e;
+    --blue: #4f9eff;
+    --red: #ff5c7a;
+    --green: #3fffa0;
+    --text: #e0e0f0;
+    --muted: #555570;
+    --accent: #7b61ff;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Space Mono', monospace;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 24px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+    flex-shrink: 0;
+  }
+
+  header h1 {
+    font-family: 'Syne', sans-serif;
+    font-weight: 800;
+    font-size: 1.1rem;
+    letter-spacing: 0.05em;
+    color: var(--text);
+  }
+
+  .legend {
+    display: flex;
+    gap: 20px;
+    align-items: center;
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.72rem;
+  }
+
+  .legend-dot {
+    width: 28px;
+    height: 3px;
+    border-radius: 2px;
+  }
+
+  .controls {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    font-size: 0.7rem;
+    color: var(--muted);
+  }
+
+  .btn {
+    background: var(--border);
+    border: 1px solid var(--muted);
+    color: var(--text);
+    padding: 4px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-family: 'Space Mono', monospace;
+    font-size: 0.7rem;
+    transition: all 0.15s;
+  }
+  .btn:hover { background: var(--accent); border-color: var(--accent); }
+
+  .canvas-wrap {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+  }
+
+  canvas {
+    display: block;
+    cursor: crosshair;
+  }
+
+  #tooltip {
+    position: absolute;
+    background: rgba(18,18,26,0.95);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 0.68rem;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.15s;
+    min-width: 150px;
+    line-height: 1.8;
+  }
+
+  #tooltip.visible { opacity: 1; }
+
+  .tt-x { color: var(--muted); }
+  .tt-f1 { color: var(--blue); }
+  .tt-f2 { color: var(--red); }
+  .tt-f3 { color: var(--green); }
+
+  #zoom-info {
+    position: absolute;
+    bottom: 14px;
+    right: 14px;
+    font-size: 0.65rem;
+    color: var(--muted);
+    background: rgba(10,10,15,0.8);
+    padding: 5px 10px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+  }
+
+  .hint {
+    position: absolute;
+    bottom: 14px;
+    left: 14px;
+    font-size: 0.62rem;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>📐 Plano Cartesiano</h1>
+  <div class="legend">
+    <div class="legend-item"><div class="legend-dot" style="background:var(--blue)"></div> y = x² − 4</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--red)"></div> y = x + 1</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--green)"></div> y = 2x − 5</div>
+  </div>
+  <div class="controls">
+    <button class="btn" id="zoomIn">＋ Zoom</button>
+    <button class="btn" id="zoomOut">－ Zoom</button>
+    <button class="btn" id="reset">⟳ Reset</button>
+  </div>
+</header>
+
+<div class="canvas-wrap" id="wrap">
+  <canvas id="c"></canvas>
+  <div id="tooltip">
+    <div class="tt-x" id="tt-x">x = 0.00</div>
+    <div class="tt-f1" id="tt-f1">y = x²−4: 0.00</div>
+    <div class="tt-f2" id="tt-f2">y = x+1: 0.00</div>
+    <div class="tt-f3" id="tt-f3">y = 2x−5: 0.00</div>
+  </div>
+  <div id="zoom-info">zoom: 100%</div>
+  <div class="hint">🖱 Arrastrar: mover · Rueda: zoom · Pasar cursor: coordenadas</div>
+</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const wrap = document.getElementById('wrap');
+const tooltip = document.getElementById('tooltip');
+const zoomInfo = document.getElementById('zoom-info');
+
+// State
+let scale = 50; // px per unit
+let originX = 0, originY = 0; // in canvas coords
+let dragging = false, dragStart = {x:0, y:0}, dragOrigin = {x:0, y:0};
+
+const funcs = [
+  { fn: x => x*x - 4, color: '#4f9eff', width: 2.5 },
+  { fn: x => x + 1,   color: '#ff5c7a', width: 2.5 },
+  { fn: x => 2*x - 5, color: '#3fffa0', width: 2.5 },
+];
+
+function resize() {
+  canvas.width = wrap.clientWidth;
+  canvas.height = wrap.clientHeight;
+  // Init origin to center
+  if (originX === 0 && originY === 0) {
+    originX = canvas.width / 2;
+    originY = canvas.height / 2;
+  }
+  draw();
+}
+
+function toCanvas(mx, my) {
+  return { x: originX + mx * scale, y: originY - my * scale };
+}
+
+function toMath(cx, cy) {
+  return { x: (cx - originX) / scale, y: (originY - cy) / scale };
+}
+
+function draw() {
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+
+  // Background
+  ctx.fillStyle = '#0a0a0f';
+  ctx.fillRect(0, 0, W, H);
+
+  // Grid
+  const step = niceStep(scale);
+  const startX = Math.floor((0 - originX) / scale / step) * step;
+  const startY = Math.floor((originY - H) / scale / step) * step;
+
+  // Minor grid
+  ctx.strokeStyle = '#1a1a28';
+  ctx.lineWidth = 1;
+  for (let gx = startX; gx * scale + originX < W + scale; gx += step) {
+    const cx = originX + gx * scale;
+    ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, H); ctx.stroke();
+  }
+  for (let gy = startY; originY - gy * scale > -scale; gy += step) {
+    const cy = originY - gy * scale;
+    ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(W, cy); ctx.stroke();
+  }
+
+  // Axes
+  ctx.strokeStyle = '#333350';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(0, originY); ctx.lineTo(W, originY); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(originX, 0); ctx.lineTo(originX, H); ctx.stroke();
+
+  // Axis arrows
+  ctx.fillStyle = '#555570';
+  drawArrow(W - 8, originY, 'right');
+  drawArrow(originX, 8, 'up');
+
+  // Axis labels
+  ctx.fillStyle = '#666688';
+  ctx.font = '11px Space Mono';
+  ctx.fillText('x', W - 20, originY - 8);
+  ctx.fillText('y', originX + 8, 18);
+
+  // Tick labels
+  ctx.fillStyle = '#555570';
+  ctx.font = '10px Space Mono';
+  ctx.textAlign = 'center';
+  for (let gx = startX; gx * scale + originX < W + scale; gx += step) {
+    if (Math.abs(gx) < 0.001) continue;
+    const cx = originX + gx * scale;
+    ctx.fillText(fmt(gx), cx, originY + 16);
+  }
+  ctx.textAlign = 'right';
+  for (let gy = startY; originY - gy * scale > -scale; gy += step) {
+    if (Math.abs(gy) < 0.001) continue;
+    const cy = originY - gy * scale;
+    ctx.fillText(fmt(gy), originX - 6, cy + 4);
+  }
+
+  // Functions
+  funcs.forEach(({ fn, color, width }) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    let first = true;
+    for (let px = 0; px < W; px += 1) {
+      const mx = (px - originX) / scale;
+      const my = fn(mx);
+      const py = originY - my * scale;
+      if (py < -H * 3 || py > H * 4) { first = true; continue; }
+      if (first) { ctx.moveTo(px, py); first = false; }
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+  });
+
+  // Origin dot
+  ctx.fillStyle = '#7b61ff';
+  ctx.beginPath(); ctx.arc(originX, originY, 4, 0, Math.PI*2); ctx.fill();
+
+  // Zoom info
+  zoomInfo.textContent = `zoom: ${Math.round(scale / 50 * 100)}%`;
+}
+
+function niceStep(scale) {
+  const units = [0.25, 0.5, 1, 2, 5, 10, 20, 50];
+  for (const u of units) {
+    if (u * scale >= 40) return u;
+  }
+  return 50;
+}
+
+function fmt(v) {
+  if (Number.isInteger(v)) return v.toString();
+  return v % 0.5 === 0 ? v.toFixed(1) : v.toFixed(2);
+}
+
+function drawArrow(x, y, dir) {
+  ctx.beginPath();
+  if (dir === 'right') { ctx.moveTo(x, y-4); ctx.lineTo(x+8, y); ctx.lineTo(x, y+4); }
+  else { ctx.moveTo(x-4, y); ctx.lineTo(x, y-8); ctx.lineTo(x+4, y); }
+  ctx.fill();
+}
+
+// Mouse events
+canvas.addEventListener('mousemove', e => {
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+
+  if (dragging) {
+    originX = dragOrigin.x + (mx - dragStart.x);
+    originY = dragOrigin.y + (my - dragStart.y);
+    draw();
+  }
+
+  // Tooltip
+  const { x } = toMath(mx, my);
+  document.getElementById('tt-x').textContent = `x = ${x.toFixed(3)}`;
+  document.getElementById('tt-f1').textContent = `x²−4 → ${(x*x-4).toFixed(3)}`;
+  document.getElementById('tt-f2').textContent = `x+1  → ${(x+1).toFixed(3)}`;
+  document.getElementById('tt-f3').textContent = `2x−5 → ${(2*x-5).toFixed(3)}`;
+
+  let tx = mx + 16, ty = my + 16;
+  if (tx + 170 > canvas.width) tx = mx - 170;
+  if (ty + 100 > canvas.height) ty = my - 100;
+  tooltip.style.left = tx + 'px';
+  tooltip.style.top = ty + 'px';
+  tooltip.classList.add('visible');
+});
+
+canvas.addEventListener('mouseleave', () => tooltip.classList.remove('visible'));
+
+canvas.addEventListener('mousedown', e => {
+  dragging = true;
+  const rect = canvas.getBoundingClientRect();
+  dragStart = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  dragOrigin = { x: originX, y: originY };
+  canvas.style.cursor = 'grabbing';
+});
+
+window.addEventListener('mouseup', () => {
+  dragging = false;
+  canvas.style.cursor = 'crosshair';
+});
+
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+  const { x, y } = toMath(mx, my);
+
+  const factor = e.deltaY < 0 ? 1.12 : 0.89;
+  scale = Math.max(5, Math.min(500, scale * factor));
+
+  // Keep point under cursor
+  originX = mx - x * scale;
+  originY = my + y * scale;
+  draw();
+}, { passive: false });
+
+// Touch support
+let lastTouchDist = null;
+canvas.addEventListener('touchstart', e => {
+  if (e.touches.length === 1) {
+    dragging = true;
+    dragStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    dragOrigin = { x: originX, y: originY };
+  }
+});
+canvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  if (e.touches.length === 1 && dragging) {
+    originX = dragOrigin.x + (e.touches[0].clientX - dragStart.x);
+    originY = dragOrigin.y + (e.touches[0].clientY - dragStart.y);
+    draw();
+  } else if (e.touches.length === 2) {
+    const dist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+    if (lastTouchDist) scale = Math.max(5, Math.min(500, scale * (dist / lastTouchDist)));
+    lastTouchDist = dist;
+    draw();
+  }
+}, { passive: false });
+canvas.addEventListener('touchend', () => { dragging = false; lastTouchDist = null; });
+
+document.getElementById('zoomIn').onclick = () => { scale = Math.min(500, scale * 1.3); draw(); };
+document.getElementById('zoomOut').onclick = () => { scale = Math.max(5, scale / 1.3); draw(); };
+document.getElementById('reset').onclick = () => {
+  scale = 50;
+  originX = canvas.width / 2;
+  originY = canvas.height / 2;
+  draw();
+};
+
+window.addEventListener('resize', resize);
+resize();
+</script>
+</body>
+</html>
